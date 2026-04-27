@@ -1,0 +1,88 @@
+const TelegramBot = require('node-telegram-bot-api');
+const axios = require('axios');
+
+// --- بياناتك (أنا أضفت التوكن الخاص بك) ---
+const token = '8601512823:AAEdoGWjp-mHeJjyT76B70xS1yyjiWznH1w';
+const API_5SIM = 'ضع_هنا_مفتاح_API_من_موقع_5sim'; // سجل في 5sim.net وخذ المفتاح
+
+const bot = new TelegramBot(token, {polling: true});
+
+// قائمة الخدمات المتاحة
+const services = {
+    'whatsapp': 'واتساب ✅',
+    'telegram': 'تليجرام ✈️',
+    'facebook': 'فيسبوك 👤'
+};
+
+// 1. واجهة البداية
+bot.onText(/\/start/, (msg) => {
+    const opts = {
+        reply_markup: {
+            inline_keyboard: [
+                [{text: 'طلب رقم واتساب', callback_data: 'buy_whatsapp'}],
+                [{text: 'طلب رقم تليجرام', callback_data: 'buy_telegram'}],
+                [{text: 'فحص الرصيد 💰', callback_data: 'check_balance'}]
+            ]
+        }
+    };
+    bot.sendMessage(msg.chat.id, "🤖 مرحباً بك في بوت الأرقام الذكي.\nإختر الخدمة التي ترغب بالحصول على رقم لها:", opts);
+});
+
+// 2. معالجة الطلبات
+bot.on('callback_query', async (query) => {
+    const chatId = query.message.chat.id;
+    const action = query.data;
+
+    if (action.startsWith('buy_')) {
+        const service = action.replace('buy_', '');
+        bot.sendMessage(chatId, `⏳ جاري البحث عن رقم ${services[service]} متاح...`);
+
+        try {
+            // طلب الرقم من السيرفر (دولة عشوائية رخيصة مثل رومانيا أو روسيا)
+            const res = await axios.get(`https://5sim.net/v1/user/buy/activation/any/any/${service}`, {
+                headers: { 'Authorization': `Bearer ${API_5SIM}`, 'Accept': 'application/json' }
+            });
+
+            const orderId = res.data.id;
+            const phone = res.data.phone;
+
+            bot.sendMessage(chatId, `✅ تم حجز الرقم بنجاح!\n\n📞 الرقم: \`${phone}\` \n\n⚠️ قم بنسخ الرقم واستخدامه، بانتظار وصول الكود...`, {parse_mode: 'Markdown'});
+
+            // بدء فحص وصول الكود تلقائياً
+            checkSmsStatus(chatId, orderId);
+
+        } catch (error) {
+            bot.sendMessage(chatId, "❌ عذراً، لا توجد أرقام متوفرة حالياً أو رصيدك غير كافٍ.");
+        }
+    }
+});
+
+// 3. وظيفة فحص الكود (الرادار الذكي)
+async function checkSmsStatus(chatId, orderId) {
+    let attempts = 0;
+    const interval = setInterval(async () => {
+        attempts++;
+        try {
+            const res = await axios.get(`https://5sim.net/v1/user/check/${orderId}`, {
+                headers: { 'Authorization': `Bearer ${API_5SIM}`, 'Accept': 'application/json' }
+            });
+
+            // إذا وصل الكود
+            if (res.data.sms && res.data.sms.length > 0) {
+                const code = res.data.sms[0].code;
+                bot.sendMessage(chatId, `📩 وصل الكود الآن!\n\n📟 الكود هو: \`${code}\``, {parse_mode: 'Markdown'});
+                clearInterval(interval);
+            } 
+            
+            // إلغاء الطلب بعد 5 دقائق لو مفيش كود وصل
+            if (attempts > 30) {
+                clearInterval(interval);
+                bot.sendMessage(chatId, "🔔 انتهت مهلة الانتظار ولم يصل كود. جرب رقم آخر.");
+            }
+        } catch (e) {
+            clearInterval(interval);
+        }
+    }, 10000); // فحص كل 10 ثواني
+}
+
+console.log("🚀 البوت يعمل الآن وبانتظار الأوامر...");
